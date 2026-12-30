@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>ITC exception queue</title>
+<meta name="claude:search" content="A clickable prototype that matches a purchase register with GST IMS invoices and ranks exceptions by tax at risk. Users edit sample data, review suggestions, approve vendor reminders and see an activity log.">
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);--bg:#f3f6f8;--card:#fff;--ink:#15232d;--mute:#526572;--line:#cfdae1;--act:#0b6470;--risk:#a8321f}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#101a21;--card:#182630;--ink:#e8eff3;--mute:#a4b7c2;--line:#31444f;--act:#5cc8d2;--risk:#ff9a86}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#101a21;--card:#182630;--ink:#e8eff3;--mute:#a4b7c2;--line:#31444f;--act:#5cc8d2;--risk:#ff9a86}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,sans-serif}
+main{max-width:1000px;margin:auto;padding:20px 14px}
+h1{margin:0 0 4px}h2{font-size:17px;margin:24px 0 8px}
+p{margin:4px 0;color:var(--mute)}
+.risk{font-size:30px;font-weight:700;color:var(--risk);margin:12px 0}
+textarea{width:100%;height:130px;background:var(--card);color:var(--ink);border:1px solid var(--line);padding:8px;font:13px monospace}
+button{background:var(--act);color:var(--bg);border:0;border-radius:4px;padding:6px 12px;margin:4px 4px 0 0;cursor:pointer;font:inherit}
+.wrap{overflow-x:auto;background:var(--card);border:1px solid var(--line)}
+table{border-collapse:collapse;width:100%;min-width:720px}
+td,th{text-align:left;padding:8px;border-bottom:1px solid var(--line);vertical-align:top}
+small{display:block;color:var(--mute)}
+</style>
+</head>
+<body>
+<main>
+<h1>ITC exception queue</h1>
+<p>Sample data only. Nothing is sent to the GST portal or to vendors. One line per invoice: GSTIN, invoice number, tax in ₹.</p>
+<div class="risk" id="risk"></div>
+<div class="wrap"><table><thead><tr><th>Invoice</th><th>Status</th><th>Tax at risk</th><th>Suggestion and reason</th><th>Your decision</th></tr></thead><tbody id="rows"></tbody></table></div>
+<h2>Activity log</h2>
+<div id="log"><p>No actions yet.</p></div>
+<h2>Test with your own data</h2>
+<p>Purchase register</p>
+<textarea id="books" aria-label="Purchase register">29AAAAA0000A1Z5,INV-101,18000
+27BBBBB1111B1Z3,B/2026/55,45000
+29CCCCC2222C1Z1,778,9000
+07DDDDD3333D1Z9,DL-09,62000</textarea>
+<p>IMS invoices</p>
+<textarea id="ims" aria-label="IMS invoices">29AAAAA0000A1Z5,INV101,18000
+27BBBBB1111B1Z3,B/2026/55,40500
+29CCCCC2222C1Z1,778,9000
+33EEEEE4444E1Z7,TN-4,12600</textarea>
+<button id="run">Match again</button>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const money=n=>'₹'+Math.abs(n).toLocaleString('en-IN');
+const esc=s=>String(s).replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';');
+let list=[],logs=[];
+function parse(id){return $(id).value.split('\n').filter(l=>l.trim()).map(l=>{const [g='',no='',...t]=l.split(',').map(x=>x.trim());const tax=Number(t.join(''));return{g:g.toUpperCase(),no,tax,key:g.toUpperCase()+'|'+no.toUpperCase().replace(/[^A-Z0-9]/g,''),bad:!g||!no||!t.join('')||isNaN(tax)}})}
+function match(){
+const books=parse('books'),ims=parse('ims'),used=new Set(),seen=new Set();list=[];
+const add=(r,status,risk,act,why)=>list.push({...r,status,risk:Math.abs(risk),act,why,done:''});
+books.forEach(b=>{
+if(b.bad)return add(b,'Invalid line',0,'','Check GSTIN, invoice number and tax.');
+if(seen.has(b.key))return add(b,'Duplicate in books',b.tax,'Pending','Same GSTIN and number entered twice. Remove the duplicate.');
+seen.add(b.key);
+const i=ims.findIndex((x,n)=>!used.has(n)&&!x.bad&&x.key===b.key);
+if(i<0)return add(b,'Missing in IMS',b.tax,'Remind','Supplier has not reported it, or details differ. Follow up before the 11th.');
+used.add(i);const diff=b.tax-ims[i].tax;
+if(Math.abs(diff)<=1)add(b,'Matched',0,'Accept','GSTIN, number and tax agree (₹1 tolerance).');
+else add(b,'Mismatched',diff,'Pending','Tax differs: books '+money(b.tax)+', IMS '+money(ims[i].tax)+'. Confirm with supplier.')});
+ims.forEach((x,n)=>{if(!used.has(n))add(x,x.bad?'Invalid line':'Missing in books',x.bad?0:x.tax,x.bad?'':'Pending','Not in your register. Verify the purchase; reject if it is not yours.')});
+list.sort((a,b)=>b.risk-a.risk);logs=[];draw()}
+function draw(){
+$('risk').textContent=money(list.filter(r=>!r.done).reduce((s,r)=>s+r.risk,0))+' tax in open exceptions';
+$('rows').innerHTML=list.map((r,i)=>{
+const opts=r.act=='Remind'?['Draft reminder']:r.act?['Accept','Reject','Pending']:[];
+const cell=r.done?esc(r.done):r.draft?`<small>Dear supplier, invoice ${esc(r.no)} (tax ${money(r.tax)}) is not visible in our IMS. Please report it in GSTR-1 or IFF before the due date.</small><button data-i="${i}" data-a="Reminder approved (simulated)">Approve and send</button><button data-i="${i}" data-a="Cancel">Cancel</button>`:opts.map(o=>`<button data-i="${i}" data-a="${o}">${o}</button>`).join('');
+return `<tr><td>${esc(r.no)}<small>${esc(r.g)}</small></td><td>${r.status}</td><td>${money(r.risk)}</td><td>${r.act=='Remind'?'Remind vendor':r.act}<small>${r.why}</small></td><td>${cell}</td></tr>`}).join('');
+$('log').innerHTML=logs.length?logs.map(l=>`<p>${esc(l)}</p>`).join(''):'<p>No actions yet.</p>'}
+$('rows').onclick=e=>{const d=e.target.dataset;if(!d.a)return;const r=list[d.i];
+if(d.a=='Draft reminder')r.draft=true;else if(d.a=='Cancel')r.draft=false;
+else if(confirm_(e.target)){r.done=d.a;logs.unshift(new Date().toLocaleString('en-IN')+' · Demo user · '+r.no+' · '+d.a)}else return;
+draw()};
+function confirm_(b){if(b.dataset.sure)return true;b.dataset.sure=1;b.textContent='Confirm: '+b.textContent;return false}
+$('run').onclick=match;
+match();
+</script>
+</body>
+</html>
